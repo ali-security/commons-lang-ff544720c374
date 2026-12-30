@@ -287,6 +287,11 @@ public class ExceptionUtils {
      * its wrapping exceptions separated by '[wrapped]'. Note that this is the opposite order to the JDK1.4 display.
      * </p>
      *
+     * <p>
+     * Frames are read from {@link Throwable#getStackTrace()} and compared as {@link StackTraceElement} objects before formatting. Exception messages
+     * remain part of the exception headers, but are not parsed as stack frames. Custom {@code printStackTrace} output is not used.
+     * </p>
+     *
      * @param throwable the throwable to examine, may be null
      * @return a list of stack trace frames, never null
      * @since 3.13.0
@@ -298,53 +303,28 @@ public class ExceptionUtils {
         final Throwable[] throwables = getThrowables(throwable);
         final int count = throwables.length;
         final List<String> frames = new ArrayList<>();
-        List<String> nextTrace = getStackFrameList(throwables[count - 1]);
+        StackTraceElement[] nextTrace = throwables[count - 1].getStackTrace();
         for (int i = count; --i >= 0;) {
-            final List<String> trace = nextTrace;
+            final StackTraceElement[] trace = nextTrace;
+            int frameCount = trace.length;
             if (i != 0) {
-                nextTrace = getStackFrameList(throwables[i - 1]);
-                removeCommonFrames(trace, nextTrace);
+                nextTrace = throwables[i - 1].getStackTrace();
+                int wrapperFrameIndex = nextTrace.length - 1;
+                while (frameCount > 0 && wrapperFrameIndex >= 0 && trace[frameCount - 1].equals(nextTrace[wrapperFrameIndex])) {
+                    frameCount--;
+                    wrapperFrameIndex--;
+                }
             }
             if (i == count - 1) {
                 frames.add(throwables[i].toString());
             } else {
                 frames.add(WRAPPED_MARKER + throwables[i].toString());
             }
-            frames.addAll(trace);
-        }
-        return frames;
-    }
-
-    /**
-     * Gets a {@link List} of stack frames - the message
-     * is not included. Only the trace of the specified exception is
-     * returned, any caused by trace is stripped.
-     *
-     * <p>This works in most cases - it will only fail if the exception
-     * message contains a line that starts with:
-     * {@code &quot;&nbsp;&nbsp;&nbsp;at&quot;.}</p>
-     *
-     * @param throwable is any throwable
-     * @return List of stack frames
-     */
-    static List<String> getStackFrameList(final Throwable throwable) {
-        final String stackTrace = getStackTrace(throwable);
-        final String linebreak = System.lineSeparator();
-        final StringTokenizer frames = new StringTokenizer(stackTrace, linebreak);
-        final List<String> list = new ArrayList<>();
-        boolean traceStarted = false;
-        while (frames.hasMoreTokens()) {
-            final String token = frames.nextToken();
-            // Determine if the line starts with <whitespace>at
-            final int at = token.indexOf("at");
-            if (at != NOT_FOUND && token.substring(0, at).trim().isEmpty()) {
-                traceStarted = true;
-                list.add(token);
-            } else if (traceStarted) {
-                break;
+            for (int j = 0; j < frameCount; j++) {
+                frames.add("\tat " + trace[j]);
             }
         }
-        return list;
+        return frames;
     }
 
     /**
