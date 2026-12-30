@@ -34,11 +34,13 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentMap;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Unit tests for {@link LocaleUtils}.
@@ -194,6 +196,21 @@ public class LocaleUtilsTest extends AbstractLangTest {
                 IllegalArgumentException.class,
                 () -> LocaleUtils.toLocale("us_E3"),
                 "Should fail second part not uppercase");
+    }
+
+    /**
+     * Tests that language, country and area codes are restricted to ASCII, as {@link Locale} defines them.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // FULLWIDTH LATIN SMALL LETTER E and N
+            "ｅｎ", "éé", "éé_GB",
+            // FULLWIDTH LATIN CAPITAL LETTER G and B
+            "en_ＧＢ", "en_ÉÉ", "en_ÉÉ_POSIX", "_ÉÉ", "_ÉÉ_POSIX",
+            // ARABIC-INDIC DIGIT ONE, TWO and THREE
+            "en_١٢٣" })
+    public void testToLocaleNonAsciiCodes(final String localeString) {
+        assertThrows(IllegalArgumentException.class, () -> LocaleUtils.toLocale(localeString), "Should fail code not ASCII: " + localeString);
     }
 
     /**
@@ -419,6 +436,35 @@ public class LocaleUtilsTest extends AbstractLangTest {
         assertLanguageByCountry("CH", new String[]{"fr", "de", "it"});
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"x", "abcd", "English", "e1", "en-US", " "})
+    public void testLanguagesByCountryDoesNotCacheInvalidLanguageCode(final String languageCode) {
+        final ConcurrentMap<String, List<Locale>> map = LocaleUtils.getCcToLocalesMap();
+        assertFalse(map.containsKey(languageCode));
+        final int cacheSize = map.size();
+        assertTrue(LocaleUtils.languagesByCountry(languageCode).isEmpty());
+        assertEquals(cacheSize, map.size());
+        assertFalse(map.containsKey(languageCode));
+    }
+
+    /**
+     * Tests that country and area codes outside of ASCII are not retained in the cache.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // FULLWIDTH LATIN CAPITAL LETTER G and B
+            "ＧＢ", "ÉÉ",
+            // ARABIC-INDIC DIGIT ONE, TWO and THREE
+            "١٢٣" })
+    public void testLanguagesByCountryDoesNotCacheNonAsciiCountryCode(final String countryCode) {
+        final ConcurrentMap<String, List<Locale>> map = LocaleUtils.getCcToLocalesMap();
+        assertFalse(map.containsKey(countryCode));
+        final int cacheSize = map.size();
+        assertTrue(LocaleUtils.languagesByCountry(countryCode).isEmpty());
+        assertEquals(cacheSize, map.size());
+        assertFalse(map.containsKey(countryCode));
+    }
+
     /**
      * Make sure the country by language is correct. It checks that
      * the LocaleUtils.countryByLanguage(language) call contains the
@@ -463,6 +509,33 @@ public class LocaleUtilsTest extends AbstractLangTest {
         assertCountriesByLanguage("de", new String[]{"DE", "CH", "AT", "LU"});
         assertCountriesByLanguage("zz", new String[0]);
         assertCountriesByLanguage("it", new String[]{"IT", "CH"});
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"x", "abcd", "EN", "e1", "en-US", " "})
+    public void testCountriesByLanguageDoesNotCacheInvalidLanguageCode(final String languageCode) {
+        final ConcurrentMap<String, List<Locale>> map = LocaleUtils.getLcToLocalesMap();
+        assertFalse(map.containsKey(languageCode));
+        final int cacheSize = map.size();
+        assertTrue(LocaleUtils.countriesByLanguage(languageCode).isEmpty());
+        assertEquals(cacheSize, map.size());
+        assertFalse(map.containsKey(languageCode));
+    }
+
+    /**
+     * Tests that language codes outside of ASCII are not retained in the cache.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // FULLWIDTH LATIN SMALL LETTER E and N
+            "ｅｎ", "éé", "ééé" })
+    public void testCountriesByLanguageDoesNotCacheNonAsciiLanguageCode(final String languageCode) {
+        final ConcurrentMap<String, List<Locale>> map = LocaleUtils.getLcToLocalesMap();
+        assertFalse(map.containsKey(languageCode));
+        final int cacheSize = map.size();
+        assertTrue(LocaleUtils.countriesByLanguage(languageCode).isEmpty());
+        assertEquals(cacheSize, map.size());
+        assertFalse(map.containsKey(languageCode));
     }
 
     /**
