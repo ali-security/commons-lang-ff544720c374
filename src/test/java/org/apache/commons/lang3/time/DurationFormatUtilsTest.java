@@ -23,10 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
+import java.time.Duration;
 import java.util.Calendar;
 import java.util.TimeZone;
 
@@ -470,6 +472,20 @@ public class DurationFormatUtilsTest extends AbstractLangTest {
         assertThrows(IllegalArgumentException.class, () -> DurationFormatUtils.formatPeriod(5000, 2500, "yy/MM"));
     }
 
+    @Test
+    public void testFormatPeriodExtremeDatesWithOffsets() {
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            final String format = "d H m s S";
+            final String expected = DurationFormatUtils.formatDuration(Long.MAX_VALUE, format);
+            for (final String zone : new String[] { "GMT", "GMT+14:00", "GMT-12:00" }) {
+                final TimeZone timeZone = TimeZone.getTimeZone(zone);
+                assertEquals(expected, DurationFormatUtils.formatPeriod(0, Long.MAX_VALUE, format, true, timeZone), zone);
+                assertEquals(expected, DurationFormatUtils.formatPeriod(Long.MIN_VALUE, -1, format, true, timeZone), zone);
+                assertEquals("213503982334", DurationFormatUtils.formatPeriod(Long.MIN_VALUE, Long.MAX_VALUE, "d", true, timeZone), zone);
+            }
+        });
+    }
+
     @SuppressWarnings("deprecation")
     @Test
     public void testFormatPeriodISO() {
@@ -509,6 +525,71 @@ public class DurationFormatUtilsTest extends AbstractLangTest {
     @Test
     public void testFormatPeriodISOStartGreaterEnd() {
         assertThrows(IllegalArgumentException.class, () -> DurationFormatUtils.formatPeriodISO(5000, 2000));
+    }
+
+    /**
+     * Leap-day boundaries across the year-normalization fast path (values verified against the previous year-by-year walk).
+     */
+    @Test
+    public void testFormatPeriodLeapDayBoundaries() {
+        final TimeZone gmt = TimeZone.getTimeZone("GMT");
+        final Calendar leapDay = Calendar.getInstance(gmt);
+        leapDay.clear();
+        leapDay.set(2000, Calendar.FEBRUARY, 29, 0, 0, 0);
+        final Calendar feb28 = Calendar.getInstance(gmt);
+        feb28.clear();
+        feb28.set(2005, Calendar.FEBRUARY, 28, 0, 0, 0);
+        assertEquals("1826", DurationFormatUtils.formatPeriod(leapDay.getTimeInMillis(), feb28.getTimeInMillis(), "d", true, gmt));
+        final Calendar mar1 = Calendar.getInstance(gmt);
+        mar1.clear();
+        mar1.set(2005, Calendar.MARCH, 1, 0, 0, 0);
+        assertEquals("1827", DurationFormatUtils.formatPeriod(leapDay.getTimeInMillis(), mar1.getTimeInMillis(), "d", true, gmt));
+        final Calendar mar1999 = Calendar.getInstance(gmt);
+        mar1999.clear();
+        mar1999.set(1999, Calendar.MARCH, 1, 0, 0, 0);
+        assertEquals("2191", DurationFormatUtils.formatPeriod(mar1999.getTimeInMillis(), feb28.getTimeInMillis(), "d", true, gmt));
+    }
+
+    @Test
+    public void testFormatPeriodLeapDayWithTimeBorrowing() {
+        final TimeZone timeZone = TimeZone.getTimeZone("GMT");
+        final Calendar start = Calendar.getInstance(timeZone);
+        start.clear();
+        start.set(2000, Calendar.FEBRUARY, 29, 23, 59, 59);
+        start.set(Calendar.MILLISECOND, 999);
+        final Calendar end = Calendar.getInstance(timeZone);
+        end.clear();
+        end.set(2005, Calendar.FEBRUARY, 28);
+        assertEquals("1825 0 0 0 001", DurationFormatUtils.formatPeriod(start.getTimeInMillis(), end.getTimeInMillis(), "d H m s S", true, timeZone));
+    }
+
+    @Test
+    public void testFormatPeriodLocalDaysAcrossDaylightSaving() {
+        final TimeZone timeZone = TimeZone.getTimeZone("America/New_York");
+        final Calendar start = Calendar.getInstance(timeZone);
+        start.clear();
+        start.set(2024, Calendar.MARCH, 9, 12, 0, 0);
+        final Calendar end = (Calendar) start.clone();
+        end.add(Calendar.DAY_OF_MONTH, 1);
+        assertEquals(Duration.ofHours(23).toMillis(), end.getTimeInMillis() - start.getTimeInMillis());
+        assertEquals("1 0", DurationFormatUtils.formatPeriod(start.getTimeInMillis(), end.getTimeInMillis(), "d H", true, timeZone));
+        start.set(2024, Calendar.NOVEMBER, 2, 12, 0, 0);
+        end.setTimeInMillis(start.getTimeInMillis());
+        end.add(Calendar.DAY_OF_MONTH, 1);
+        assertEquals(Duration.ofHours(25).toMillis(), end.getTimeInMillis() - start.getTimeInMillis());
+        assertEquals("1 0", DurationFormatUtils.formatPeriod(start.getTimeInMillis(), end.getTimeInMillis(), "d H", true, timeZone));
+    }
+
+    /**
+     * The no-y/no-M path used to normalize years by walking the calendar one year per loop iteration, making the cost linear in the span: this case took ~292
+     * million Calendar round trips. It must complete promptly and produce the exact day count.
+     */
+    @Test
+    public void testFormatPeriodMaximumSpanCompletesQuickly() {
+        final TimeZone gmt = TimeZone.getTimeZone("GMT");
+        // floor(Long.MAX_VALUE / MILLIS_PER_DAY) days from the epoch, with time-of-day remainders that never borrow.
+        assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> assertEquals("106751991167", DurationFormatUtils.formatPeriod(0, Long.MAX_VALUE, "d", true, gmt)));
     }
 
     // https://issues.apache.org/jira/browse/LANG-281
